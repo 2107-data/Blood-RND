@@ -1,0 +1,14 @@
+role,resource,verb,scope,delegates_to
+viewer,pods,get,namespace:dev,none
+viewer,services,list,namespace:dev,none
+ci_runner,deployments,update,namespace:staging,none
+ci_runner,secrets,get,cluster,none
+kargo_project_ops,rolebindings,create,namespace:prod,project_admin
+lightspeed_agent,serviceaccounts,patch,namespace:ai-ops,cluster_admin
+auditor,audit_logs,get,cluster,none
+auditor,audit_logs,delete,cluster,none
+trustyai_eval,pods,create,cluster,none
+trustyai_eval,secrets,list,cluster,none
+platform_admin,*,*,cluster,none
+billing_clerk,invoices,create,namespace:finance,none
+billing_clerk,invoices,approve,namespace:finance,none
