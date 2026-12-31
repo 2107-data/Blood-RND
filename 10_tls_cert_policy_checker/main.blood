@@ -1,0 +1,167 @@
+fn is_valid_i64(s: str) -> bool {
+    let t = s.trim();
+    if t.is_empty() {
+        return false;
+    }
+    let idx: u64 = 0;
+    if t.byte(0) == 45 {
+        idx = 1;
+    }
+    if idx >= t.len() {
+        return false;
+    }
+    while idx < t.len() {
+        let b = t.byte(idx);
+        if b < 48 || b > 57 {
+            return false;
+        }
+        idx += 1;
+    }
+    true
+}
+
+fn parse_i64_safe(s: str) -> i64 {
+    let t = s.trim();
+    if t.is_empty() {
+        return -1;
+    }
+    let neg = false;
+    let idx: u64 = 0;
+    if t.byte(0) == 45 {
+        neg = true;
+        idx = 1;
+    }
+    if idx >= t.len() {
+        return -1;
+    }
+    let val: i64 = 0;
+    while idx < t.len() {
+        let b = t.byte(idx);
+        if b < 48 || b > 57 {
+            return -1;
+        }
+        if val < 1000000 {
+            val = val * 10 + (b - 48).to_i64();
+        }
+        idx += 1;
+    }
+    if neg {
+        return 0 - val;
+    }
+    val
+}
+
+fn is_weak_tls_version(ver: str) -> bool {
+    let v = std.text.ascii_lower_str(ver.trim());
+    v == "sslv2" || v == "sslv3" || v == "ssl2" || v == "ssl3"
+        || v == "tls1.0" || v == "tls1.1" || v == "tls1" || v == "tlsv1"
+        || v == "tlsv1.0" || v == "tlsv1.1" || v == "tls1_0" || v == "tls1_1"
+}
+
+fn is_weak_cipher(cipher: str) -> bool {
+    let c = std.text.ascii_lower_str(cipher.trim());
+    c.contains("cbc") || c.contains("rc4") || c.contains("3des")
+        || c.contains("des_") || c.contains("des-") || c.contains("md5")
+        || c.contains("export") || c.contains("null") || c.contains("anon")
+        || c.starts_with("tls_rsa_")
+}
+
+pub fn main() -> u8 fails { std.sys.IoError, std.Malformed } {
+    provide { std.sys.Host } {
+        let args = std.os.args();
+        let arg_idx: u64 = 0;
+        if args.len() > 0 && args[0] == "--" {
+            arg_idx = 1;
+        }
+        if args.len() <= arg_idx {
+            std.sys.Stdio.write_out("Usage: blood run main.blood -- <certs_csv_file>\n")?;
+            std.sys.Stdio.write_out("Format: domain,days_until_expiry,validity_days,tls_version,cipher_suite\n")?;
+            std.sys.Stdio.write_out("Exit codes: 0 = clean, 1 = findings or error\n")?;
+            return 1;
+        }
+        let path = args[arg_idx];
+        let content = std.sys.Fs.read_text(path)?;
+        let checked: i64 = 0;
+        let findings: i64 = 0;
+        let line_num: i64 = 0;
+        for line in content.lines() {
+            line_num += 1;
+            let trimmed = line.trim();
+            if trimmed.is_empty() || trimmed.starts_with("#") {
+                continue;
+            }
+            let cols = trimmed.split(",");
+            if cols.len() < 5 {
+                findings += 1;
+                std.sys.Stdio.write_out("[MALFORMED] Line ")?;
+                std.sys.Stdio.write_out(std.text.show(line_num))?;
+                std.sys.Stdio.write_out(": expected 5 CSV columns\n")?;
+                continue;
+            }
+            let domain = cols[0].trim();
+            if std.text.ascii_lower_str(domain) == "domain" {
+                continue;
+            }
+            if !is_valid_i64(cols[1]) || !is_valid_i64(cols[2]) {
+                findings += 1;
+                std.sys.Stdio.write_out("[MALFORMED] Line ")?;
+                std.sys.Stdio.write_out(std.text.show(line_num))?;
+                std.sys.Stdio.write_out(": invalid integer in expiry or validity column\n")?;
+                continue;
+            }
+            checked += 1;
+            let days_left = parse_i64_safe(cols[1]);
+            let validity = parse_i64_safe(cols[2]);
+            let tls_ver = cols[3].trim();
+            let cipher = cols[4].trim();
+            if days_left <= 0 {
+                findings += 1;
+                std.sys.Stdio.write_out("[CRITICAL:EXPIRED] ")?;
+                std.sys.Stdio.write_out(domain)?;
+                std.sys.Stdio.write_out(" (days_left=")?;
+                std.sys.Stdio.write_out(std.text.show(days_left))?;
+                std.sys.Stdio.write_out(")\n")?;
+            } else if days_left <= 14 {
+                findings += 1;
+                std.sys.Stdio.write_out("[HIGH:EXPIRING_SOON] ")?;
+                std.sys.Stdio.write_out(domain)?;
+                std.sys.Stdio.write_out(" (days_left=")?;
+                std.sys.Stdio.write_out(std.text.show(days_left))?;
+                std.sys.Stdio.write_out(")\n")?;
+            }
+            if validity > 200 || validity <= 0 {
+                findings += 1;
+                std.sys.Stdio.write_out("[WARN:SC081_LIFESPAN] ")?;
+                std.sys.Stdio.write_out(domain)?;
+                std.sys.Stdio.write_out(" validity_days=")?;
+                std.sys.Stdio.write_out(std.text.show(validity))?;
+                std.sys.Stdio.write_out(" violates 2026 200-day cap\n")?;
+            }
+            if is_weak_tls_version(tls_ver) {
+                findings += 1;
+                std.sys.Stdio.write_out("[CRITICAL:WEAK_TLS] ")?;
+                std.sys.Stdio.write_out(domain)?;
+                std.sys.Stdio.write_out(" protocol=")?;
+                std.sys.Stdio.write_out(tls_ver)?;
+                std.sys.Stdio.write_out("\n")?;
+            }
+            if is_weak_cipher(cipher) {
+                findings += 1;
+                std.sys.Stdio.write_out("[HIGH:WEAK_CIPHER] ")?;
+                std.sys.Stdio.write_out(domain)?;
+                std.sys.Stdio.write_out(" cipher=")?;
+                std.sys.Stdio.write_out(cipher)?;
+                std.sys.Stdio.write_out("\n")?;
+            }
+        }
+        std.sys.Stdio.write_out("Certificates Audited: ")?;
+        std.sys.Stdio.write_out(std.text.show(checked))?;
+        std.sys.Stdio.write_out(" | Findings: ")?;
+        std.sys.Stdio.write_out(std.text.show(findings))?;
+        std.sys.Stdio.write_out("\n")?;
+        if findings > 0 {
+            return 1;
+        }
+        0
+    }
+}
