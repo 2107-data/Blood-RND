@@ -1,0 +1,100 @@
+fn is_hex(b: u8) -> bool {
+    (b >= 48 && b <= 57) || (b >= 97 && b <= 102) || (b >= 65 && b <= 70)
+}
+
+fn is_delim(b: u8) -> bool {
+    b == 32 || b == 9 || b == 44 || b == 59 || b == 13
+}
+
+fn has_valid_sha256_sig(line: str) -> bool {
+    let len = line.len();
+    let i: u64 = 0;
+    while i + 11 <= len {
+        let boundary_ok = i == 0 || is_delim(line.byte(i - 1));
+        if boundary_ok && line.byte(i) == 115 && line.byte(i + 1) == 105 && line.byte(i + 2) == 103 && line.byte(i + 3) == 61
+            && line.byte(i + 4) == 115 && line.byte(i + 5) == 104 && line.byte(i + 6) == 97 && line.byte(i + 7) == 50
+            && line.byte(i + 8) == 53 && line.byte(i + 9) == 54 && line.byte(i + 10) == 61 {
+            let start = i + 11;
+            if start + 64 > len { return false; }
+            let k: u64 = 0;
+            while k < 64 {
+                if !is_hex(line.byte(start + k)) { return false; }
+                k = k + 1;
+            }
+            if start + 64 < len {
+                let next = line.byte(start + 64);
+                if !is_delim(next) { return false; }
+            }
+            return true;
+        }
+        i = i + 1;
+    }
+    false
+}
+
+fn parse_age(line: str) -> i64 {
+    let len = line.len();
+    let i: u64 = 0;
+    while i + 4 < len {
+        let boundary_ok = i == 0 || is_delim(line.byte(i - 1));
+        if boundary_ok && line.byte(i) == 97 && line.byte(i + 1) == 103 && line.byte(i + 2) == 101 && line.byte(i + 3) == 61 {
+            let val: i64 = 0;
+            let k = i + 4;
+            if k >= len || line.byte(k) < 48 || line.byte(k) > 57 { return -1; }
+            while k < len && line.byte(k) >= 48 && line.byte(k) <= 57 {
+                if val > 300 {
+                    val = 301;
+                } else {
+                    val = val * 10 + (line.byte(k) - 48).to_i64();
+                }
+                k = k + 1;
+            }
+            if k < len && !is_delim(line.byte(k)) {
+                return -1;
+            }
+            return val;
+        }
+        i = i + 1;
+    }
+    -1
+}
+
+fn main() -> u8 fails { std.sys.IoError, std.Malformed } {
+    provide { std.sys.Host } {
+        let args = std.os.args();
+        if args.len() < 2 {
+            std.sys.Stdio.write_out("Usage: blood run main.blood -- <webhook_log>\n")?;
+            std.sys.Stdio.write_out("Exit codes: 0 = clean, 1 = findings/error\n")?;
+            return 1;
+        }
+        let path = args[1];
+        let content = std.sys.Fs.read_text(path)?;
+        let findings: i64 = 0;
+        let line_num: i64 = 1;
+        for line in content.lines() {
+            let trimmed = line.trim();
+            if trimmed.len() > 0 && trimmed.byte(0) != 35 {
+                let age = parse_age(trimmed);
+                if age > 300 || age < 0 {
+                    findings = findings + 1;
+                    std.sys.Stdio.write_out("[REPLAY_RISK] Line ")?;
+                    std.sys.Stdio.write_out(std.text.show(line_num))?;
+                    std.sys.Stdio.write_out(": stale or malformed age= field -> [REDACTED]\n")?;
+                }
+                if !has_valid_sha256_sig(trimmed) {
+                    findings = findings + 1;
+                    std.sys.Stdio.write_out("[SIG_INVALID] Line ")?;
+                    std.sys.Stdio.write_out(std.text.show(line_num))?;
+                    std.sys.Stdio.write_out(": missing or non-64-hex sha256 signature -> [REDACTED]\n")?;
+                }
+            }
+            line_num = line_num + 1;
+        }
+        if findings > 0 {
+            std.sys.Stdio.write_out("Audit failed: security findings detected.\n")?;
+            return 1;
+        }
+        std.sys.Stdio.write_out("Audit passed: 0 findings.\n")?;
+        0
+    }
+}
