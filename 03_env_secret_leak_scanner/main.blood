@@ -1,0 +1,107 @@
+fn digit_char(d: i64) -> str {
+    if d == 0 { return "0"; }
+    if d == 1 { return "1"; }
+    if d == 2 { return "2"; }
+    if d == 3 { return "3"; }
+    if d == 4 { return "4"; }
+    if d == 5 { return "5"; }
+    if d == 6 { return "6"; }
+    if d == 7 { return "7"; }
+    if d == 8 { return "8"; }
+    return "9";
+}
+
+fn int_to_str(n: i64) -> str {
+    if n == 0 { return "0"; }
+    let v = n;
+    let out = "";
+    while v > 0 {
+        let d = v % 10;
+        out = std.text.concat(digit_char(d), out);
+        v = v / 10;
+    }
+    return out;
+}
+
+pub fn main() -> u8 fails { std.sys.IoError, std.Malformed } {
+    provide { std.sys.Host } {
+        let args = std.os.args();
+        if args.len() < 2 {
+            std.sys.Stdio.write_out("Usage: blood run main.blood -- <env_or_config_file>\n")?;
+            std.sys.Stdio.write_out("Example: blood run main.blood -- sample.env\n")?;
+            std.sys.Stdio.write_out("Exit codes: 0 = clean, 1 = findings or missing args\n")?;
+            return 1;
+        }
+
+        let target = args[1];
+        let content = std.sys.Fs.read_text(target)?;
+        let lines = std.text.split(content, "\n");
+
+        let findings: i64 = 0;
+        let line_num: i64 = 0;
+
+        for line in lines {
+            line_num = line_num + 1;
+            let trimmed = std.text.trim(line);
+            if trimmed.len() == 0 {
+                continue;
+            }
+            if std.text.starts_with(trimmed, "#") {
+                continue;
+            }
+            if std.text.contains(trimmed, "EXAMPLE") || std.text.contains(trimmed, "YOUR_KEY") || std.text.contains(trimmed, "changeme") {
+                continue;
+            }
+
+            let severity = "";
+            let kind = "";
+
+            if std.text.contains(trimmed, "AKIA") {
+                severity = "CRITICAL";
+                kind = "AWS_KEY";
+            } else if std.text.contains(trimmed, "sk_live_") {
+                severity = "CRITICAL";
+                kind = "STRIPE_LIVE_KEY";
+            } else if std.text.contains(trimmed, "ghp_") || std.text.contains(trimmed, "github_pat_") {
+                severity = "CRITICAL";
+                kind = "GITHUB_TOKEN";
+            } else if std.text.contains(trimmed, "sk-proj-") || std.text.contains(trimmed, "sk-ant-") {
+                severity = "CRITICAL";
+                kind = "AI_API_KEY";
+            } else if std.text.contains(trimmed, "xoxb-") || std.text.contains(trimmed, "xoxp-") {
+                severity = "HIGH";
+                kind = "SLACK_TOKEN";
+            } else if std.text.contains(trimmed, "BEGIN OPENSSH PRIVATE KEY") || std.text.contains(trimmed, "BEGIN RSA PRIVATE KEY") {
+                severity = "CRITICAL";
+                kind = "PRIVATE_KEY_HEADER";
+            } else if std.text.contains(trimmed, "postgres://") && std.text.contains(trimmed, "@") {
+                severity = "HIGH";
+                kind = "DB_CONNECTION_STRING";
+            } else if std.text.contains(trimmed, "SECRET=") || std.text.contains(trimmed, "PASSWORD=") {
+                severity = "MEDIUM";
+                kind = "GENERIC_SECRET_ASSIGNMENT";
+            }
+
+            if kind.len() > 0 {
+                findings = findings + 1;
+                std.sys.Stdio.write_out("[")?;
+                std.sys.Stdio.write_out(severity)?;
+                std.sys.Stdio.write_out(":")?;
+                std.sys.Stdio.write_out(kind)?;
+                std.sys.Stdio.write_out("] Line ")?;
+                std.sys.Stdio.write_out(int_to_str(line_num))?;
+                std.sys.Stdio.write_out(" -> [REDACTED]\n")?;
+            }
+        }
+
+        std.sys.Stdio.write_out("Scan complete: ")?;
+        std.sys.Stdio.write_out(int_to_str(line_num))?;
+        std.sys.Stdio.write_out(" lines | Findings=")?;
+        std.sys.Stdio.write_out(int_to_str(findings))?;
+        std.sys.Stdio.write_out("\n")?;
+        if findings > 0 {
+            return 1;
+        }
+        0
+    }
+}
