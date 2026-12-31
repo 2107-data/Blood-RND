@@ -23,6 +23,22 @@ fn int_to_str(n: i64) -> str {
     return out;
 }
 
+fn has_nonempty_assignment(code: str) -> bool {
+    let parts = std.text.split(code, "=");
+    if parts.len() < 2 { return false; }
+    let rhs = std.text.trim(parts[1]);
+    let len = rhs.len();
+    let i: u64 = 0;
+    while i < len {
+        let b = rhs.byte(i);
+        if b != 32 && b != 9 && b != 34 && b != 39 && b != 13 {
+            return true;
+        }
+        i = i + 1;
+    }
+    return false;
+}
+
 pub fn main() -> u8 fails { std.sys.IoError, std.Malformed } {
     provide { std.sys.Host } {
         let args = std.os.args();
@@ -49,35 +65,40 @@ pub fn main() -> u8 fails { std.sys.IoError, std.Malformed } {
             if std.text.starts_with(trimmed, "#") {
                 continue;
             }
-            if std.text.contains(trimmed, "EXAMPLE") || std.text.contains(trimmed, "YOUR_KEY") || std.text.contains(trimmed, "changeme") {
+            let comment_parts = std.text.split(trimmed, "#");
+            let code = std.text.trim(comment_parts[0]);
+            if code.len() == 0 {
+                continue;
+            }
+            if std.text.contains(code, "EXAMPLE") || std.text.contains(code, "YOUR_KEY") || std.text.contains(code, "changeme") {
                 continue;
             }
 
             let severity = "";
             let kind = "";
 
-            if std.text.contains(trimmed, "AKIA") {
+            if std.text.contains(code, "AKIA") {
                 severity = "CRITICAL";
                 kind = "AWS_KEY";
-            } else if std.text.contains(trimmed, "sk_live_") {
+            } else if std.text.contains(code, "sk_live_") {
                 severity = "CRITICAL";
                 kind = "STRIPE_LIVE_KEY";
-            } else if std.text.contains(trimmed, "ghp_") || std.text.contains(trimmed, "github_pat_") {
+            } else if std.text.contains(code, "ghp_") || std.text.contains(code, "github_pat_") {
                 severity = "CRITICAL";
                 kind = "GITHUB_TOKEN";
-            } else if std.text.contains(trimmed, "sk-proj-") || std.text.contains(trimmed, "sk-ant-") {
+            } else if std.text.contains(code, "sk-proj-") || std.text.contains(code, "sk-ant-") {
                 severity = "CRITICAL";
                 kind = "AI_API_KEY";
-            } else if std.text.contains(trimmed, "xoxb-") || std.text.contains(trimmed, "xoxp-") {
+            } else if std.text.contains(code, "xoxb-") || std.text.contains(code, "xoxp-") {
                 severity = "HIGH";
                 kind = "SLACK_TOKEN";
-            } else if std.text.contains(trimmed, "BEGIN OPENSSH PRIVATE KEY") || std.text.contains(trimmed, "BEGIN RSA PRIVATE KEY") {
+            } else if std.text.contains(code, "BEGIN OPENSSH PRIVATE KEY") || std.text.contains(code, "BEGIN RSA PRIVATE KEY") {
                 severity = "CRITICAL";
                 kind = "PRIVATE_KEY_HEADER";
-            } else if std.text.contains(trimmed, "postgres://") && std.text.contains(trimmed, "@") {
+            } else if (std.text.contains(code, "postgres://") || std.text.contains(code, "postgresql://")) && std.text.contains(code, "@") {
                 severity = "HIGH";
                 kind = "DB_CONNECTION_STRING";
-            } else if std.text.contains(trimmed, "SECRET=") || std.text.contains(trimmed, "PASSWORD=") {
+            } else if (std.text.contains(code, "SECRET=") || std.text.contains(code, "PASSWORD=")) && has_nonempty_assignment(code) {
                 severity = "MEDIUM";
                 kind = "GENERIC_SECRET_ASSIGNMENT";
             }
