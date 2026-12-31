@@ -1,0 +1,5 @@
+# domain,days_until_expiry,validity_days,tls_version,cipher_suite
+api.prod.example.com,12,180,TLS1.3,TLS_AES_256_GCM_SHA384
+legacy.vpn.example.com,95,398,TLS1.2,TLS_RSA_WITH_AES_128_CBC_SHA
+payments.example.com,0,90,TLS1.1,TLS_ECDHE_RSA_WITH_3DES_EDE_CBC_SHA
+edge.cdn.example.com,45,47,TLS1.3,TLS_CHACHA20_POLY1305_SHA256
