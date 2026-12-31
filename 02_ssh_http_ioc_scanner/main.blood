@@ -1,0 +1,36 @@
+provide { std.sys.Host }
+
+pub fn main() fails { std.sys.IoError, std.Malformed } -> () {
+    let args = std.os.args();
+    if args.len() < 1 {
+        std.sys.Stdio.write_out("Usage: blood run main.blood -- <logfile>\nExample: blood run main.blood -- sample.log\n")?;
+        return ();
+    }
+    let path = args[0];
+    let raw = std.sys.Fs.read_text(path)?;
+    let lines = std.text.split(raw, "\n");
+    let ssh_count: i64 = 0;
+    let ai_count: i64 = 0;
+    let http_count: i64 = 0;
+    let total: i64 = 0;
+
+    for line in lines {
+        let trimmed = std.text.trim(line);
+        if std.text.len(trimmed) > 0 {
+            total += 1;
+            if std.text.contains(trimmed, "Failed password") || std.text.contains(trimmed, "Invalid user") {
+                ssh_count += 1;
+                std.sys.Stdio.write_out("[IOC:SSH_BRUTE] " + trimmed + "\n")?;
+            }
+            if std.text.contains(trimmed, "claude") || std.text.contains(trimmed, "openclaw") || std.text.contains(trimmed, "codex") || std.text.contains(trimmed, "/.claude/") {
+                ai_count += 1;
+                std.sys.Stdio.write_out("[IOC:AI_AGENT_TARGET] " + trimmed + "\n")?;
+            }
+            if std.text.contains(trimmed, " 401 ") || std.text.contains(trimmed, " 403 ") || std.text.contains(trimmed, "/.env") || std.text.contains(trimmed, "/wp-login.php") {
+                http_count += 1;
+                std.sys.Stdio.write_out("[IOC:HTTP_RECON_OR_AUTH_FAIL] " + trimmed + "\n")?;
+            }
+        }
+    }
+    std.sys.Stdio.write_out("Scan complete: " + std.text.from_int(total) + " lines | SSH=" + std.text.from_int(ssh_count) + " | AI_Target=" + std.text.from_int(ai_count) + " | HTTP=" + std.text.from_int(http_count) + "\n")?;
+}
