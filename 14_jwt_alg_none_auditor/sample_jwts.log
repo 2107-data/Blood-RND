@@ -1,0 +1,6 @@
+# Clean RS256 token
+eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.c2lnbmF0dXJl
+H Vulnerable alg=none token
+eyJhbGciOiJub25lIiwidHlwIjoiKldUIn0.eyJzdWIiOiJhZG1pbiJ9.
+# Malformed 2-part token
+eyJhbGciOiJIUzI1NiJ9.eyJhbGciOiJIUzI1NiJ9eyJzdWIiOiJ0ZXN0Ij0
