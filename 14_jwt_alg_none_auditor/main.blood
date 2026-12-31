@@ -1,72 +1,136 @@
-fn starts_with_alg_none(line: str) -> bool {
-    let len = line.len();
-    if len < 20 { return false; }
-    let p0 = line.byte(0) == 101 && line.byte(1) == 121 && line.byte(2) == 74 && line.byte(3) == 104;
-    let p1 = line.byte(4) == 98 && line.byte(5) == 71 && line.byte(6) == 99 && line.byte(7) == 105;
-    let p2 = line.byte(8) == 79 && line.byte(9) == 105 && line.byte(10) == 74;
-    if !(p0 && p1 && p2) { return false; }
-    let is_lower = line.byte(11) == 117 && line.byte(12) == 98 && line.byte(13) == 50 && line.byte(14) == 53 && line.byte(15) == 108;
-    let is_upper = line.byte(11) == 79 && line.byte(12) == 84 && line.byte(13) == 48 && line.byte(14) == 70;
-    let is_title = line.byte(11) == 79 && line.byte(12) == 98 && line.byte(13) == 50 && line.byte(14) == 53 && line.byte(15) == 108;
-    is_lower || is_upper || is_title
+fn b64_val(c: u8) -> i64 {
+    if c >= 65 && c <= 90 { return (c - 65).to_i64(); }
+    if c >= 97 && c <= 122 { return (c - 71).to_i64(); }
+    if c >= 48 && c <= 57 { return (c + 4).to_i64(); }
+    if c == 45 || c == 43 { return 62; }
+    if c == 95 || c == 47 { return 63; }
+    -1
 }
 
-fn count_dots(line: str) -> i64 {
-    let len = line.len();
+fn decode_b64url_header(seg: str) -> str {
+    let out = "";
+    let buf: i64 = 0;
+    let bits: i64 = 0;
     let i: u64 = 0;
-    let dots: i64 = 0;
-    while i < len {
-        if line.byte(i) == 46 { dots = dots + 1; }
+    while i < seg.len() {
+        let v = b64_val(seg.byte(i));
+        if v >= 0 {
+            buf = (buf << 6) | v;
+            bits = bits + 6;
+            if bits >= 8 {
+                bits = bits - 8;
+                let ch = ((buf >> bits) & 255).to_u8();
+                out = out + std.text.from_byte(ch);
+            }
+        }
         i = i + 1;
     }
-    dots
+    out
 }
 
-fn has_empty_sig(line: str) -> bool {
+fn is_ws(b: u8) -> bool {
+    b == 32 || b == 9 || b == 10 || b == 13
+}
+
+fn to_lower_ascii(b: u8) -> u8 {
+    if b >= 65 && b <= 90 { return b + 32; }
+    b
+}
+
+fn header_has_alg_none(hdr: str) -> bool {
+    let len = hdr.len();
+    let i: u64 = 0;
+    while i + 5 <= len {
+        if hdr.byte(i) == 34 && to_lower_ascii(hdr.byte(i + 1)) == 97 && to_lower_ascii(hdr.byte(i + 2)) == 108
+            && to_lower_ascii(hdr.byte(i + 3)) == 103 && hdr.byte(i + 4) == 34 {
+            let k = i + 5;
+            while k < len && is_ws(hdr.byte(k)) { k = k + 1; }
+            if k < len && hdr.byte(k) == 58 {
+                k = k + 1;
+                while k < len && is_ws(hdr.byte(k)) { k = k + 1; }
+                if k + 6 <= len && hdr.byte(k) == 34
+                    && to_lower_ascii(hdr.byte(k + 1)) == 110
+                    && to_lower_ascii(hdr.byte(k + 2)) == 111
+                    && to_lower_ascii(hdr.byte(k + 3)) == 110
+                    && to_lower_ascii(hdr.byte(k + 4)) == 101
+                    && hdr.byte(k + 5) == 34 {
+                    return true;
+                }
+            }
+        }
+        i = i + 1;
+    }
+    false
+}
+
+fn has_padding(s: str) -> bool {
+    let i: u64 = 0;
+    while i < s.len() {
+        if s.byte(i) == 61 { return true; }
+        i = i + 1;
+    }
+    false
+}
+
+fn audit_jwt_line(line: str, line_num: i64) -> i64 fails { std.sys.IoError } {
+    let findings: i64 = 0;
     let len = line.len();
-    if len == 0 { return false; }
-    line.byte(len - 1) == 46
+    let dots: i64 = 0;
+    let dot1: u64 = 0;
+    let dot2: u64 = 0;
+    let i: u64 = 0;
+    while i < len {
+        if line.byte(i) == 46 {
+            if dots == 0 { dot1 = i; }
+            if dots == 1 { dot2 = i; }
+            dots = dots + 1;
+        }
+        i = i + 1;
+    }
+    if dots != 2 || dot1 == 0 || dot2 <= dot1 + 1 || dot2 + 1 >= len {
+        findings = findings + 1;
+        std.sys.Stdio.write_out("[JWT_MALFORMED] Line ")?;
+        std.sys.Stdio.write_out(std.text.show(line_num))?;
+        std.sys.Stdio.write_out(": invalid 3-part structure or empty segment -> [REDACTED]\n")?;
+        return findings;
+    }
+    if has_padding(line) {
+        findings = findings + 1;
+        std.sys.Stdio.write_out("[JWT_PADDING] Line ")?;
+        std.sys.Stdio.write_out(std.text.show(line_num))?;
+        std.sys.Stdio.write_out(": non-standard '=' padding in Base64URL JWT -> [REDACTED]\n")?;
+    }
+    let hdr_b64 = line.slice(0, dot1);
+    let hdr_json = decode_b64url_header(hdr_b64);
+    if header_has_alg_none(hdr_json) {
+        findings = findings + 1;
+        std.sys.Stdio.write_out("[JWT_ALG_NONE] Line ")?;
+        std.sys.Stdio.write_out(std.text.show(line_num))?;
+        std.sys.Stdio.write_out(": alg=none signature bypass detected -> [REDACTED]\n")?;
+    }
+    findings
 }
 
 fn main() -> u8 fails { std.sys.IoError, std.Malformed } {
     provide { std.sys.Host } {
-        let args = std.os.args)();
-        if args.len() < 1 {
+        let args = std.os.args();
+        if args.len() < 2 {
             std.sys.Stdio.write_out("Usage: blood run main.blood -- <jwt_log>\n")?;
             std.sys.Stdio.write_out("Exit codes: 0 = clean, 1 = findings/error\n")?;
             return 1;
         }
-        let path = args[0];
+        let path = args[1];
         let content = std.sys.Fs.read_text(path)?;
-        let findings: i64 = 0;
+        let total_findings: i64 = 0;
         let line_num: i64 = 1;
         for line in content.lines() {
             let trimmed = line.trim();
             if trimmed.len() > 0 && trimmed.byte(0) != 35 {
-                let dots = count_dots(trimmed);
-                if dots != 2 {
-                    findings = findings + 1;
-                    std.sys.Stdio.write_out("[JWT_MALFORMED] Line ")?;
-                    std.sys.Stdio.write_out(std.text.show(line_num))?;
-                    std.sys.Stdio.write_out(": expected 3 dot-separated segments -> [REDACTED]\n")?;
-                } else {
-                    if starts_with_alg_none(trimmed) {
-                        findings = findings + 1;
-                        std.sys.Stdio.write_out("[JWT_ALG_NONE] Line ")?;
-                        std.sys.Stdio.write_out(std.text.show(line_num))?;
-                        std.sys.Stdio.write_out(": alg=none signature bypass detected -> [REDACTED]\n")?;
-                    }
-                    if has_empty_sig(trimmed) {
-                        findings = findings + 1;
-                        std.sys.Stdio.write_out("[JWT_EMPTY_SIG] Line ")?;
-                        std.sys.Stdio.write_out(std.text.show(line_num))?;
-                        std.sys.Stdio.write_out(": unsigned JWT (empty signature segment) -> [REDACTED]\n")?;
-                    }
-                }
+                total_findings = total_findings + audit_jwt_line(trimmed, line_num)?;
             }
             line_num = line_num + 1;
         }
-        if findings > 0 {
+        if total_findings > 0 {
             std.sys.Stdio.write_out("Audit failed: JWT security findings detected.\n")?;
             return 1;
         }
