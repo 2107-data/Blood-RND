@@ -1,0 +1,6 @@
+2026-12-31T01:10:02Z sshd[4102]: Failed password for invalid user claude from 185.220.101.44 port 51234 ssh2
+2026-12-31T01:10:09Z sshd[4115]: Invalid user openclaw from 109.160.32.18 port 39811
+2026-12-31T01:10:14Z nginx: 45.155.205.91 "GET /.claude/settings.local.json HTTP/1.1" 403 162
+2026-12-31T01:10:21Z nginx: 91.240.118.172 "POST /wp-login.php HTTP/1.1" 401 312
+2026-12-31T01:10:25Z sshd[4130]: Accepted publickey for deploy from 10.0.1.5 port 55210
+2026-12-31T01:10:30Z nginx: 10.0.1.5 "GET /health HTTP/1.1" 200 14
