@@ -1,0 +1,76 @@
+fn starts_with_alg_none(line: str) -> bool {
+    let len = line.len();
+    if len < 20 { return false; }
+    let p0 = line.byte(0) == 101 && line.byte(1) == 121 && line.byte(2) == 74 && line.byte(3) == 104;
+    let p1 = line.byte(4) == 98 && line.byte(5) == 71 && line.byte(6) == 99 && line.byte(7) == 105;
+    let p2 = line.byte(8) == 79 && line.byte(9) == 105 && line.byte(10) == 74;
+    if !(p0 && p1 && p2) { return false; }
+    let is_lower = line.byte(11) == 117 && line.byte(12) == 98 && line.byte(13) == 50 && line.byte(14) == 53 && line.byte(15) == 108;
+    let is_upper = line.byte(11) == 79 && line.byte(12) == 84 && line.byte(13) == 48 && line.byte(14) == 70;
+    let is_title = line.byte(11) == 79 && line.byte(12) == 98 && line.byte(13) == 50 && line.byte(14) == 53 && line.byte(15) == 108;
+    is_lower || is_upper || is_title
+}
+
+fn count_dots(line: str) -> i64 {
+    let len = line.len();
+    let i: u64 = 0;
+    let dots: i64 = 0;
+    while i < len {
+        if line.byte(i) == 46 { dots = dots + 1; }
+        i = i + 1;
+    }
+    dots
+}
+
+fn has_empty_sig(line: str) -> bool {
+    let len = line.len();
+    if len == 0 { return false; }
+    line.byte(len - 1) == 46
+}
+
+fn main() -> u8 fails { std.sys.IoError, std.Malformed } {
+    provide { std.sys.Host } {
+        let args = std.os.args)();
+        if args.len() < 1 {
+            std.sys.Stdio.write_out("Usage: blood run main.blood -- <jwt_log>\n")?;
+            std.sys.Stdio.write_out("Exit codes: 0 = clean, 1 = findings/error\n")?;
+            return 1;
+        }
+        let path = args[0];
+        let content = std.sys.Fs.read_text(path)?;
+        let findings: i64 = 0;
+        let line_num: i64 = 1;
+        for line in content.lines() {
+            let trimmed = line.trim();
+            if trimmed.len() > 0 && trimmed.byte(0) != 35 {
+                let dots = count_dots(trimmed);
+                if dots != 2 {
+                    findings = findings + 1;
+                    std.sys.Stdio.write_out("[JWT_MALFORMED] Line ")?;
+                    std.sys.Stdio.write_out(std.text.show(line_num))?;
+                    std.sys.Stdio.write_out(": expected 3 dot-separated segments -> [REDACTED]\n")?;
+                } else {
+                    if starts_with_alg_none(trimmed) {
+                        findings = findings + 1;
+                        std.sys.Stdio.write_out("[JWT_ALG_NONE] Line ")?;
+                        std.sys.Stdio.write_out(std.text.show(line_num))?;
+                        std.sys.Stdio.write_out(": alg=none signature bypass detected -> [REDACTED]\n")?;
+                    }
+                    if has_empty_sig(trimmed) {
+                        findings = findings + 1;
+                        std.sys.Stdio.write_out("[JWT_EMPTY_SIG] Line ")?;
+                        std.sys.Stdio.write_out(std.text.show(line_num))?;
+                        std.sys.Stdio.write_out(": unsigned JWT (empty signature segment) -> [REDACTED]\n")?;
+                    }
+                }
+            }
+            line_num = line_num + 1;
+        }
+        if findings > 0 {
+            std.sys.Stdio.write_out("Audit failed: JWT security findings detected.\n")?;
+            return 1;
+        }
+        std.sys.Stdio.write_out("Audit passed: 0 findings.\n")?;
+        0
+    }
+}
