@@ -1,0 +1,184 @@
+// SLA Uptime & Credit-Penalty Calculator (Blood v0.0.28)
+// Parses incident-downtime CSV logs, excludes MAINTENANCE windows,
+// computes monthly uptime % (30-day = 43,200 min), and calculates SLA credits.
+
+fn write_line(s: str) needs { std.sys.Stdio } {
+    let _ = std.sys.Stdio.write_out(s.clone()) catch { _ => () }
+    let _ = std.sys.Stdio.write_out("\n") catch { _ => () }
+}
+
+fn print_usage() needs { std.sys.Stdio } {
+    write_line("SLA Uptime & Credit-Penalty Calculator (Blood v0.0.28)")
+    write_line("Usage: blood run main.blood -- <incidents_csv_file>")
+    write_line("CSV format: incident_id,service_name,monthly_fee_usd,downtime_minutes,category")
+    write_line("Categories: UNPLANNED (counts toward SLA) | MAINTENANCE (excluded)")
+    write_line("Exit codes: 0 = all SLAs met, 1 = SLA breach / malformed input / error")
+}
+
+fn format_bps_pct(bps: u64) -> str {
+    let whole = bps / 100
+    let frac = bps % 100
+    let out = ""
+    std.text.push_u64(mut out, whole)
+    out.push(".")
+    if frac < 10 {
+        out.push("0")
+    }
+    std.text.push_u64(mut out, frac)
+    out.push("%")
+    out
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        if args.len() < 2 {
+            print_usage()
+            return 1
+        }
+
+        let path = args[1].clone()
+        let content = std.sys.Fs.read_text(path) catch {
+            _ => {
+                write_line("Error: unable to read incident file.")
+                return 1
+            }
+        }
+
+        let lines = content.lines()
+        let services: Vec<str> = []
+        let fees: Vec<u64> = []
+        let unplanned_mins: Vec<u64> = []
+        let maint_mins: Vec<u64> = []
+        let total_incidents: u64 = 0
+        let malformed_rows: u64 = 0
+        let month_mins: u64 = 43200
+
+        for i in 0..lines.len() {
+            let raw_line = lines[i].trim()
+            if raw_line.is_empty() || raw_line.starts_with("#") {
+                continue
+            }
+            let line_lower = std.text.ascii_lower_str(raw_line.clone())
+            if line_lower.starts_with("incident_id,") {
+                continue
+            }
+            let cols = raw_line.split(",")
+            if cols.len() < 5 {
+                malformed_rows += 1
+                continue
+            }
+            let svc = cols[1].trim()
+            if svc.is_empty() {
+                malformed_rows += 1
+                continue
+            }
+            let fee_res = std.num.parse_u64(cols[2].trim())
+            let mins_res = std.num.parse_u64(cols[3].trim())
+            let fee: u64 = fee_res catch { _ => { malformed_rows += 1; continue } }
+            let mins: u64 = mins_res catch { _ => { malformed_rows += 1; continue } }
+            let cat = std.text.ascii_lower_str(cols[4].trim())
+            if cat != "unplanned" && cat != "maintenance" {
+                malformed_rows += 1
+                continue
+            }
+
+            total_incidents += 1
+            let capped_mins: u64 = if mins > month_mins { month_mins } else { mins }
+
+            let found_idx: Option<u64> = .None
+            for j in 0..services.len() {
+                if services[j] == svc {
+                    found_idx = .Some(j)
+                    break
+                }
+            }
+
+            if found_idx is .Some(idx) {
+                if cat == "maintenance" {
+                    let next_m = maint_mins[idx] + capped_mins
+                    maint_mins[idx] = if next_m > month_mins { month_mins } else { next_m }
+                } else {
+                    let next_u = unplanned_mins[idx] + capped_mins
+                    unplanned_mins[idx] = if next_u > month_mins { month_mins } else { next_u }
+                }
+            } else {
+                services.push(svc)
+                fees.push(fee)
+                if cat == "maintenance" {
+                    maint_mins.push(capped_mins)
+                    unplanned_mins.push(0)
+                } else {
+                    unplanned_mins.push(capped_mins)
+                    maint_mins.push(0)
+                }
+            }
+        }
+
+        write_line("=== SLA Uptime & Credit-Penalty Report ===")
+        write_line("Baseline: 30-day month (43,200 minutes) | Target: 99.90%")
+        write_line("")
+
+        let total_credit_usd: u64 = 0
+        let breach_count: u64 = 0
+
+        for k in 0..services.len() {
+            let down = unplanned_mins[k]
+            let maint = maint_mins[k]
+            let fee = fees[k]
+            let up_mins = if down >= month_mins { 0 } else { month_mins - down }
+            let uptime_bps = (up_mins * 10000) / month_mins
+
+            let credit_pct: u64 = if uptime_bps >= 9990 {
+                0
+            } else if uptime_bps >= 9900 {
+                25
+            } else if uptime_bps >= 9500 {
+                50
+            } else {
+                100
+            }
+
+            if credit_pct > 0 {
+                breach_count += 1
+            }
+
+            let safe_fee = if fee > 1000000000 { 1000000000 } else { fee }
+            let credit_usd = (safe_fee * credit_pct) / 100
+            total_credit_usd += credit_usd
+
+            let row = "Service: "
+            row.push(services[k].clone())
+            row.push(" | Unplanned: ")
+            std.text.push_u64(mut row, down)
+            row.push("m | Maint(Excl): ")
+            std.text.push_u64(mut row, maint)
+            row.push("m | Uptime: ")
+            row.push(format_bps_pct(uptime_bps))
+            row.push(" | Credit: ")
+            std.text.push_u64(mut row, credit_pct)
+            row.push("% ($")
+            std.text.push_u64(mut row, credit_usd)
+            row.push(")")
+            write_line(row)
+        }
+
+        write_line("")
+        let summary = "Summary: Incidents="
+        std.text.push_u64(mut summary, total_incidents)
+        summary.push(" | Services=")
+        std.text.push_u64(mut summary, services.len())
+        summary.push(" | Breaches=")
+        std.text.push_u64(mut summary, breach_count)
+        summary.push(" | Malformed=")
+        std.text.push_u64(mut summary, malformed_rows)
+        summary.push(" | Total Recoverable Credit=$")
+        std.text.push_u64(mut summary, total_credit_usd)
+        write_line(summary)
+
+        if breach_count > 0 || malformed_rows > 0 {
+            return 1
+        }
+        0
+    }
+}
