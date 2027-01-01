@@ -1,0 +1,256 @@
+struct SemVer {
+    major: u64,
+    minor: u64,
+    patch: u64,
+    valid: bool,
+}
+
+fn is_digit(b: u8) -> bool {
+    (b >= 48 && b <= 57)
+}
+
+fn strip_comment(s: str) -> str {
+    let len = s.len();
+    let i: u64 = 0;
+    while i < len {
+        if s.byte(i) == 35 {
+            return s.slice(0, i).trim();
+        }
+        i = i + 1;
+    }
+    s.trim()
+}
+
+fn parse_u64_capped(s: str) -> (u64, bool) {
+    if s.len() == 0 { return (0, false); }
+    let val: u64 = 0;
+    let i: u64 = 0;
+    while i < s.len() {
+        let b = s.byte(i);
+        if !is_digit(b) { return (0, false); }
+        if val > 1000000000 {
+            val = 1000000001;
+        } else {
+            val = val * 10 + (b - 48).to_u64();
+        }
+        i = i + 1;
+    }
+    (val, true)
+}
+
+fn parse_semver(raw: str) -> SemVer {
+    let s = raw.trim();
+    if s.len() > 0 && (s.byte(0) == 118 || s.byte(0) == 86) {
+        s = s.slice(1, s.len());
+    }
+    let clean_end = s.len();
+    let i: u64 = 0;
+    while i < s.len() {
+        let b = s.byte(i);
+        if b == 45 || b == 43 {
+            clean_end = i;
+            break;
+        }
+        i = i + 1;
+    }
+    let core = s.slice(0, clean_end);
+    let parts = core.split(".");
+    if parts.len() < 2 || parts.len() > 3 {
+        return SemVer { major: 0, minor: 0, patch: 0, valid: false };
+    }
+    let (maj, ok1) = parse_u64_capped(parts[0]);
+    let (min, ok2) = parse_u64_capped(parts[1]);
+    let pat: u64 = 0;
+    let ok3 = true;
+    if parts.len() == 3 {
+        let (p, okp) = parse_u64_capped(parts[2]);
+        pat = p;
+        ok3 = okp;
+    }
+    if !ok1 || !ok2 || !ok3 {
+        return SemVer { major: 0, minor: 0, patch: 0, valid: false };
+    }
+    SemVer { major: maj, minor: min, patch: pat, valid: true }
+}
+
+fn cmp_semver(a: SemVer, b: SemVer) -> i64 {
+    if a.major != b.major {
+        if a.major > b.major { return 1; } else { return -1; }
+    }
+    if a.minor != b.minor {
+        if a.minor > b.minor { return 1; } else { return -1; }
+    }
+    if a.patch != b.patch {
+        if a.patch > b.patch { return 1; } else { return -1; }
+    }
+    0
+}
+
+fn check_range(curr: SemVer, range_str: str, cand: SemVer) -> (bool, bool, str) {
+    let r = range_str.trim();
+    if r == "*" { return (true, false, "matches *"); }
+    if r.starts_with("^") {
+        let req = parse_semver(r.slice(1, r.len()));
+        if !req.valid { return (false, false, "invalid range"); }
+        if cmp_semver(cand, req) < 0 { return (false, false, "below minimum"); }
+        if req.major == 0 {
+            if cand.major != 0 || cand.minor != req.minor {
+                return (false, true, "major/0.x bump");
+            }
+        } else if cand.major != req.major {
+            return (false, true, "major/0.x bump");
+        }
+        return (true, false, "matches ^");
+    }
+    if r.starts_with("~") {
+        let req = parse_semver(r.slice(1, r.len()));
+        if !req.valid { return (false, false, "invalid range"); }
+        if cmp_semver(cand, req) < 0 { return (false, false, "below minimum"); }
+        if cand.major != req.major || cand.minor != req.minor {
+            if cand.major != req.major || req.major == 0 {
+                return (false, true, "major/0.x bump");
+            }
+            return (false, false, "out of ~ range");
+        }
+        return (true, false, "matches ~");
+    }
+    if r.starts_with(">=") {
+        let req = parse_semver(r.slice(2, r.len()));
+        if !req.valid { return (false, false, "invalid range"); }
+        if cmp_semver(cand, req) >= 0 { return (true, false, "matches >="); }
+        return (false, false, "below >=");
+    }
+    if r.starts_with("<=") {
+        let req = parse_semver(r.slice(2, r.len()));
+        if !req.valid { return (false, false, "invalid range"); }
+        if cmp_semver(cand, req) <= 0 { return (true, false, "matches <="); }
+        return (false, false, "above <=");
+    }
+    if r.starts_with(">") {
+        let req = parse_semver(r.slice(1, r.len()));
+        if !req.valid { return (false, false, "invalid range"); }
+        if cmp_semver(cand, req) > 0 { return (true, false, "matches >"); }
+        return (false, false, "not >");
+    }
+    if r.starts_with("<") {
+        let req = parse_semver(r.slice(1, r.len()));
+        if !req.valid { return (false, false, "invalid range"); }
+        if cmp_semver(cand, req) < 0 { return (true, false, "matches <"); }
+        return (false, false, "not <");
+    }
+    let clean_r = r;
+    if r.starts_with("=") { clean_r = r.slice(1, r.len()); }
+    let req = parse_semver(clean_r);
+    if !req.valid { return (false, false, "invalid range"); }
+    if cmp_semver(cand, req) == 0 { return (true, false, "exact match"); }
+    (false, cand.major != curr.major, "mismatch")
+}
+
+fn main() -> u8 fails { std.sys.IoError } {
+    provide { std.sys.Host } {
+        let args = std.os.args();
+        if args.len() < 2 {
+            std.sys.Stdio.write_out("Usage: blood run main.blood -- <semver_csv_file>\n")?;
+            std.sys.Stdio.write_out("Exit codes: 0 = all compatible, 1 = breaking/rejected/malformed/error\n")?;
+            return 1;
+        }
+        let path = args[1];
+        let content = std.sys.Fs.read_text(path)?;
+        let total: u64 = 0;
+        let compat: u64 = 0;
+        let breaking: u64 = 0;
+        let rejected: u64 = 0;
+        let malformed: u64 = 0;
+        let line_num: u64 = 1;
+
+        std.sys.Stdio.write_out("=== SemVer Range Resolver & Breaking-Change Detector ===\n")?;
+        for raw_line in content.lines() {
+            let line = strip_comment(raw_line);
+            if line.len() > 0 && !line.to_lowercase().starts_with("package,") {
+                let cols = line.split(",");
+                if cols.len() < 4 {
+                    malformed = malformed + 1;
+                    std.sys.Stdio.write_out("[MALFORMED] Line ")?;
+                    std.sys.Stdio.write_out(std.text.show(line_num))?;
+                    std.sys.Stdio.write_out(": expected 4 CSV columns\n")?;
+                } else {
+                    let pkg = cols[0].trim();
+                    let curr_s = cols[1].trim();
+                    let range_s = cols[2].trim();
+                    let cand_s = cols[3].trim();
+                    let curr = parse_semver(curr_s);
+                    let cand = parse_semver(cand_s);
+                    if !curr.valid || !cand.valid {
+                        malformed = malformed + 1;
+                        std.sys.Stdio.write_out("[MALFORMED] Line ")?;
+                        std.sys.Stdio.write_out(std.text.show(line_num))?;
+                        std.sys.Stdio.write_out(": invalid SemVer in ")?;
+                        std.sys.Stdio.write_out(pkg)?;
+                        std.sys.Stdio.write_out("\n")?;
+                    } else {
+                        total = total + 1;
+                        let (ok, is_brk, reason) = check_range(curr, range_s, cand);
+                        if ok {
+                            compat = compat + 1;
+                            std.sys.Stdio.write_out("[OK]       ")?;
+                            std.sys.Stdio.write_out(pkg)?;
+                            std.sys.Stdio.write_out(" (")?;
+                            std.sys.Stdio.write_out(curr_s)?;
+                            std.sys.Stdio.write_out(" -> ")?;
+                            std.sys.Stdio.write_out(cand_s)?;
+                            std.sys.Stdio.write_out(") ")?;
+                            std.sys.Stdio.write_out(reason)?;
+                            std.sys.Stdio.write_out(" ")?;
+                            std.sys.Stdio.write_out(range_s)?;
+                            std.sys.Stdio.write_out("\n")?;
+                        } else if is_brk {
+                            breaking = breaking + 1;
+                            std.sys.Stdio.write_out("[BREAKING] ")?;
+                            std.sys.Stdio.write_out(pkg)?;
+                            std.sys.Stdio.write_out(" (")?;
+                            std.sys.Stdio.write_out(curr_s)?;
+                            std.sys.Stdio.write_out(" -> ")?;
+                            std.sys.Stdio.write_out(cand_s)?;
+                            std.sys.Stdio.write_out(") violates ")?;
+                            std.sys.Stdio.write_out(range_s)?;
+                            std.sys.Stdio.write_out(" (")?;
+                            std.sys.Stdio.write_out(reason)?;
+                            std.sys.Stdio.write_out(")\n")?;
+                        } else {
+                            rejected = rejected + 1;
+                            std.sys.Stdio.write_out("[REJECTED] ")?;
+                            std.sys.Stdio.write_out(pkg)?;
+                            std.sys.Stdio.write_out(" (")?;
+                            std.sys.Stdio.write_out(curr_s)?;
+                            std.sys.Stdio.write_out(" -> ")?;
+                            std.sys.Stdio.write_out(cand_s)?;
+                            std.sys.Stdio.write_out(") ")?;
+                            std.sys.Stdio.write_out(reason)?;
+                            std.sys.Stdio.write_out(" ")?;
+                            std.sys.Stdio.write_out(range_s)?;
+                            std.sys.Stdio.write_out("\n")?;
+                        }
+                    }
+                }
+            }
+            line_num = line_num + 1;
+        }
+        std.sys.Stdio.write_out("----------------------------------------------------------\n")?;
+        std.sys.Stdio.write_out("Summary: Total=")?;
+        std.sys.Stdio.write_out(std.text.show(total))?;
+        std.sys.Stdio.write_out(" | Compatible=")?;
+        std.sys.Stdio.write_out(std.text.show(compat))?;
+        std.sys.Stdio.write_out(" | Breaking=")?;
+        std.sys.Stdio.write_out(std.text.show(breaking))?;
+        std.sys.Stdio.write_out(" | Rejected=")?;
+        std.sys.Stdio.write_out(std.text.show(rejected))?;
+        std.sys.Stdio.write_out(" | Malformed=")?;
+        std.sys.Stdio.write_out(std.text.show(malformed))?;
+        std.sys.Stdio.write_out("\n")?;
+
+        if breaking > 0 || rejected > 0 || malformed > 0 {
+            return 1;
+        }
+        0
+    }
+}
