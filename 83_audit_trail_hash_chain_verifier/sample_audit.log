@@ -1,0 +1,2 @@
+# Immutable Audit Trail Sample (seq|timestamp|actor|action|prev_hash|entry_hash)
+1|2026-12-31T00:00:01Z|system|INIT_LEDGER|0000000000000000|0000000000000000
