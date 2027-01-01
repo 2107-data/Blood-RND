@@ -1,0 +1,114 @@
+// API Latency P50/P95/P99 & SLO Error-Budget Burn-Rate Calculator (Blood v0.0.28)
+
+priv fn percentile_at(sorted: Vec<u64>, pct: u64) -> u64 {
+    let n = sorted.len()
+    if n == 0 {
+        return 0
+    }
+    let idx = (pct * (n - 1)) / 100
+    sorted[idx]
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        if args.len() == 0 {
+            let usage = "Usage: blood run main.blood -- <latency_csv_file>\nExit codes: 0 = healthy (<5x burn), 1 = fast burn (>=5x) or error\n"
+            std.sys.Stdio.write_out(std.bytes.of_str(usage).view_of()) ?? ()
+            return 1
+        }
+
+        let path = args[0].clone()
+        let content = std.sys.Fs.read_text(path) catch {
+            std.sys.IoError { .. } => {
+                std.sys.Stdio.write_out(std.bytes.of_str("Error: could not read input file\n").view_of()) ?? ()
+                return 1
+            }
+            Malformed { .. } => {
+                std.sys.Stdio.write_out(std.bytes.of_str("Error: invalid UTF-8 in input file\n").view_of()) ?? ()
+                return 1
+            }
+        }
+
+        let latencies: Vec<u64> = []
+        let total_reqs: u64 = 0
+        let bad_reqs: u64 = 0
+        let malformed_rows: u64 = 0
+        let sum_ms: u64 = 0
+        let threshold_ms: u64 = 300
+
+        let lines = content.lines()
+        for line in lines {
+            let trimmed = line.trim()
+            if trimmed.is_empty() || trimmed.starts_with("timestamp") || trimmed.starts_with("#") {
+                continue
+            }
+            let parts = trimmed.split(",")
+            if parts.len() < 4 {
+                malformed_rows += 1
+                continue
+            }
+            let status = std.num.parse_u64(parts[2].trim()) catch {
+                _ => {
+                    malformed_rows += 1
+                    continue
+                }
+            }
+            let lat = std.num.parse_u64(parts[3].trim()) catch {
+                _ => {
+                    malformed_rows += 1
+                    continue
+                }
+            }
+            total_reqs += 1
+            sum_ms += lat
+            latencies.push(lat)
+            if status >= 500 || lat > threshold_ms {
+                bad_reqs += 1
+            }
+        }
+
+        if total_reqs == 0 {
+            std.sys.Stdio.write_out(std.bytes.of_str("Error: no valid request rows found.\n").view_of()) ?? ()
+            return 1
+        }
+
+        latencies.sort()
+        let p50 = percentile_at(latencies.clone(), 50)
+        let p95 = percentile_at(latencies.clone(), 95)
+        let p99 = percentile_at(latencies.clone(), 99)
+        let max_ms = latencies[latencies.len() - 1]
+        let mean_ms = sum_ms / total_reqs
+
+        let bad_bps = (bad_reqs * 10000) / total_reqs
+        let burn_x10 = bad_bps / 10
+        let burn_whole = burn_x10 / 10
+        let burn_frac = burn_x10 % 10
+
+        let status_label = if burn_whole >= 5 {
+            "FAST BURN PAGE (>=5x)"
+        } else if burn_whole >= 1 {
+            "ELEVATED BURN (1x-5x)"
+        } else {
+            "HEALTHY (<1x)"
+        }
+
+        let out = "=== API Latency & SLO Burn-Rate Report ===\n"
+        out.push("Total Requests : ${total_reqs}\n")
+        out.push("Bad / Slow (>300ms or 5xx): ${bad_reqs}\n")
+        out.push("Malformed Rows : ${malformed_rows}\n")
+        out.push("Mean Latency   : ${mean_ms} ms\n")
+        out.push("P50 Latency    : ${p50} ms\n")
+        out.push("P95 Latency    : ${p95} ms\n")
+        out.push("P99 Latency    : ${p99} ms\n")
+        out.push("Max Latency    : ${max_ms} ms\n")
+        out.push("SLO Target     : 99.0% (1.0% error budget)\n")
+        out.push("Burn Rate      : ${burn_whole}.${burn_frac}x (${status_label})\n")
+
+        std.sys.Stdio.write_out(std.bytes.of_str(out).view_of()) ?? ()
+        if burn_whole >= 5 {
+            return 1
+        }
+        0
+    }
+}
