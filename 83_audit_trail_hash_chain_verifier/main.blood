@@ -1,0 +1,111 @@
+@overflow(wrap)
+priv fn fnv1a_64_step(h: u64, b: u8) -> u64 {
+    let x = h ^ b.to_u64();
+    x * 1099511628211
+}
+
+priv fn compute_entry_hash(payload: str) -> str {
+    let h: u64 = 14695981039346656037;
+    let i: u64 = 0;
+    let n = payload.len();
+    while i < n {
+        h = fnv1a_64_step(h, payload.byte(i));
+        i += 1;
+    }
+    let hex_chars = "0123456789abcdef";
+    let out = "";
+    let shift: u64 = 60;
+    let k: u64 = 0;
+    while k < 16 {
+        let nibble = (h >> shift) & 15;
+        let c = hex_chars[nibble..nibble + 1];
+        out.push(c);
+        if shift >= 4 {
+            shift -= 4;
+        }
+        k += 1;
+    }
+    out
+}
+
+pub fn main() -> u8 fails { std.sys.IoError, std.Malformed } {
+    provide { std.sys.Host } {
+        let args = std.os.args();
+        if args.len() < 2 {
+            std.sys.Stdio.write_out("Usage: blood run main.blood -- <audit_log_file>\n")?;
+            std.sys.Stdio.write_out("Exit codes: 0 = chain intact, 1 = tampering/findings/error\n")?;
+            return 1;
+        }
+        let path = args[1];
+        let content = std.sys.Fs.read_text(path)?;
+        let expected_prev = "0000000000000000";
+        let expected_seq: u64 = 1;
+        let verified: u64 = 0;
+        let findings: u64 = 0;
+        let line_num: u64 = 1;
+
+        for line in content.lines() {
+            let trimmed = line.trim();
+            if trimmed.len() > 0 && trimmed.byte(0) != 35 {
+                let parts = trimmed.split("|");
+                if parts.len() != 6 {
+                    findings += 1;
+                    std.sys.Stdio.write_out("[MALFORMED] Line ")?;
+                    std.sys.Stdio.write_out(std.text.show(line_num))?;
+                    std.sys.Stdio.write_out(": expected 6 pipe-delimited fields\n")?;
+                } else {
+                    let seq_str = parts[0].trim();
+                    let ts = parts[1].trim();
+                    let actor = parts[2].trim();
+                    let action = parts[3].trim();
+                    let prev_hash = parts[4].trim();
+                    let entry_hash = parts[5].trim();
+
+                    let seq = std.num.parse_u64(seq_str) catch {
+                        std.Malformed { .. } => 0,
+                        std.Overflow => 0
+                    };
+                    if seq != expected_seq {
+                        findings += 1;
+                        std.sys.Stdio.write_out("[SEQ_GAP] Line ")?;
+                        std.sys.Stdio.write_out(std.text.show(line_num))?;
+                        std.sys.Stdio.write_out(": expected seq ")?;
+                        std.sys.Stdio.write_out(std.text.show(expected_seq))?;
+                        std.sys.Stdio.write_out("\n")?;
+                    }
+                    if prev_hash != expected_prev {
+                        findings += 1;
+                        std.sys.Stdio.write_out("[CHAIN_BREAK] Line ")?;
+                        std.sys.Stdio.write_out(std.text.show(line_num))?;
+                        std.sys.Stdio.write_out(": prev_hash mismatch\n")?;
+                    }
+                    let payload = "$seq_str|$ts|$actor|$action|$prev_hash";
+                    let calc = compute_entry_hash(payload);
+                    if calc != entry_hash {
+                        findings += 1;
+                        std.sys.Stdio.write_out("[HASH_MISMATCH] Line ")?;
+                        std.sys.Stdio.write_out(std.text.show(line_num))?;
+                        std.sys.Stdio.write_out(": expected ")?;
+                        std.sys.Stdio.write_out(calc)?;
+                        std.sys.Stdio.write_out("\n")?;
+                    } else {
+                        verified += 1;
+                    }
+                    expected_prev = entry_hash.clone();
+                    expected_seq += 1;
+                }
+            }
+            line_num += 1;
+        }
+
+        std.sys.Stdio.write_out("Audit Trail Summary: Verified=")?;
+        std.sys.Stdio.write_out(std.text.show(verified))?;
+        std.sys.Stdio.write_out(" | Findings=")?;
+        std.sys.Stdio.write_out(std.text.show(findings))?;
+        std.sys.Stdio.write_out("\n")?;
+        if findings > 0 {
+            return 1;
+        }
+        0
+    }
+}
