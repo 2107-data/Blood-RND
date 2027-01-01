@@ -1,0 +1,8 @@
+incident_id,service_name,monthly_fee_usd,downtime_minutes,category
+EX1550543,Exchange_Online,12000,1430,UNPLANNED
+MAINT-101,Exchange_Online,12000,45,MAINTENANCE
+TM1550488,Teams_Americas,8000,297,UNPLANNED
+AZ-WUS-0723,Cloud_Compute_West,15000,297,UNPLANNED
+AZ-STG-1213,Storage_EU_West,6000,35,UNPLANNED
+AUTH-0812,Auth_Gateway,10000,2400,UNPLANNED
+MAINT-102,Auth_Gateway,10000,120,MAINTENANCE
